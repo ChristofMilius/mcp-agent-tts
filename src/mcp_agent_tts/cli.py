@@ -176,7 +176,7 @@ def _cmd_doctor(args) -> int:
     for key in LFM3_MODELS:
         model, mmproj, port = lfm3_variant(cfg, key)
         print(
-            f"    {key:12s} : configured={bool(model and mmproj)}, "
+            f"    {key:16s} : configured={bool(model and mmproj)}, "
             f"server port {port}, voice {cfg.lfm3_voice}"
         )
 
