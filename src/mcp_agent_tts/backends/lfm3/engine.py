@@ -302,6 +302,15 @@ class Lfm3Engine:
             "configured": bool(self.cfg.lfm3_model and self.cfg.lfm3_mmproj),
             "model_configured": bool(self.cfg.lfm3_model),
             "mmproj_configured": bool(self.cfg.lfm3_mmproj),
+            # Which GGUF the resident server actually loaded, as opposed to the
+            # one the .env asks for. Two things make the pair worth reporting
+            # separately: _ensure_server() reuses any server already answering
+            # on the port, and the port is only checked for LFM3 voices, not
+            # for a model. Switching paths while a server is resident therefore
+            # keeps serving the old weights, and an A/B of two GGUFs would
+            # compare the same file with itself without saying so.
+            "model_path": (props or {}).get("model_path"),
+            "configured_model_path": self.cfg.lfm3_model or None,
             "executable": self.cfg.lfm3_executable,
             "port": self.cfg.lfm3_server_port,
             "server_running": bool(running or props),

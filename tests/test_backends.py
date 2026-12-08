@@ -144,6 +144,31 @@ class TestLfm3Engine:
         assert wav.dtype == np.float32
         assert float(wav[1]) == pytest.approx(0.5)
 
+    def test_status_reports_loaded_and_configured_gguf(self, cfg, monkeypatch):
+        cfg.lfm3_model = "Z:/models/base/LFM3-Omni-2B-Q8_0.gguf"
+        engine = Lfm3Engine(cfg)
+
+        # Nothing resident yet: the configured path is the only thing to report.
+        monkeypatch.setattr(engine, "_props", lambda timeout=1.0: None)
+        status = engine.status()
+        assert status["model_path"] is None
+        assert status["configured_model_path"] == cfg.lfm3_model
+
+        # A server is up and it is serving a *different* GGUF than the .env now
+        # asks for -- the case a path swap leaves behind. Status must say so
+        # instead of echoing the config and implying the new file is live.
+        monkeypatch.setattr(
+            engine,
+            "_props",
+            lambda timeout=1.0: {
+                "voices": ["female", "male"],
+                "model_path": "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf",
+            },
+        )
+        status = engine.status()
+        assert status["model_path"] == "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf"
+        assert status["configured_model_path"] == cfg.lfm3_model
+
     def test_synthesize_uses_fixed_voice_without_reference_audio(self, cfg, monkeypatch):
         engine = Lfm3Engine(cfg)
         payload = io.BytesIO()
