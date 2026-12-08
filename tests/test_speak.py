@@ -1048,3 +1048,26 @@ class TestStatusReportsModelState:
             "loading": None,
             "name": None,
         }
+
+
+class TestCliSpeak:
+    def test_wait_returns_and_releases_the_worker_thread(
+        self, cfg, fake_engine, silent_playback, monkeypatch
+    ):
+        """
+        `speak --wait` must let the process exit.
+
+        The worker is non-daemon so real speech survives a per-turn harness,
+        which means a one-shot CLI that never stops it prints every result and
+        then hangs: main() returns, but the interpreter waits on a thread that
+        is only blocking for the next queue item.
+        """
+        from mcp_agent_tts.cli import main
+
+        monkeypatch.setattr("mcp_agent_tts.engine.TtsEngine", lambda *a, **k: fake_engine)
+
+        assert main(["speak", "Hello there.", "--wait"]) == 0
+        assert fake_engine.calls, "the CLI never reached the engine"
+        assert not [
+            t for t in threading.enumerate() if t.name == "tts-speaker" and t.is_alive()
+        ], "the speaker worker outlived the CLI"

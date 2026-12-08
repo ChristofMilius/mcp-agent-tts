@@ -328,28 +328,34 @@ def _cmd_speak(args) -> int:
     if knobs:
         print("Knobs   : " + ", ".join(f"{k}={v}" for k, v in knobs.items()))
 
-    if not args.wait:
-        return _detach_speak(args)
-
-    # With --wait the CLI blocks like the operator console: the shell should
-    # not return while the worker is still rendering.
-    speaker.wait()
-    last = speaker.status()["last"] or {}
-    for name in last.get("written", []):
-        print(f"Wrote   : {cfg.output_dir / name}")
-    if last:
-        print(f"Model   : {payload['model']} on {last.get('device') or 'unknown'}")
-        print(
-            f"Duration: {last.get('duration_s')}s "
-            f"(synthesis {last.get('synthesis_s')}s)"
-        )
-    print(f"Played  : {last.get('played_chunks', 0)} chunk(s)")
-    if last.get("first_audio_s") is not None:
-        gap = last.get("max_gap_s")
-        print(f"Timing  : first audio {last['first_audio_s']}s, worst gap {gap}s")
-    for error in last.get("errors", []):
-        print(f"Warning : {error}", file=sys.stderr)
-    return 0
+    # Only --wait reaches this point (the top of _cmd_speak detaches otherwise),
+    # so the CLI now blocks like the operator console: the shell should not
+    # return while the worker still has chunks to render.
+    try:
+        speaker.wait()
+        last = speaker.status()["last"] or {}
+        for name in last.get("written", []):
+            print(f"Wrote   : {cfg.output_dir / name}")
+        if last:
+            print(f"Model   : {payload['model']} on {last.get('device') or 'unknown'}")
+            print(
+                f"Duration: {last.get('duration_s')}s "
+                f"(synthesis {last.get('synthesis_s')}s)"
+            )
+        print(f"Played  : {last.get('played_chunks', 0)} chunk(s)")
+        if last.get("first_audio_s") is not None:
+            gap = last.get("max_gap_s")
+            print(f"Timing  : first audio {last['first_audio_s']}s, worst gap {gap}s")
+        for error in last.get("errors", []):
+            print(f"Warning : {error}", file=sys.stderr)
+        return 0
+    finally:
+        # The speaker worker is a non-daemon thread so that real speech survives
+        # a per-turn harness (see Speaker._ensure_worker). A one-shot CLI has to
+        # release it explicitly or the interpreter never exits: without this,
+        # `speak --wait` printed every result and then hung forever, keyed off a
+        # thread that was only waiting for the next queue item.
+        speaker.stop_worker()
 
 
 def build_parser() -> argparse.ArgumentParser:
