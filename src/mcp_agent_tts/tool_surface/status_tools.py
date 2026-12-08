@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 
+from mcp_agent_tts.backends.lfm3.engine import lfm3_variant
+from mcp_agent_tts.backends.lfm3.registry import MODEL_SPECS as LFM3_MODELS
 from mcp_agent_tts.errors import tool_error
 from mcp_agent_tts.registry import (
     SUPPORTED_LANGUAGES,
@@ -27,6 +29,15 @@ from mcp_agent_tts.registry import (
     describe_models,
 )
 from mcp_agent_tts.worker import WorkerUnavailable, send_request
+
+
+def _lfm3_models(cfg) -> dict[str, dict]:
+    """Per-model LFM3 readiness: both GGUFs are selectable, each configured apart."""
+    result: dict[str, dict] = {}
+    for key in LFM3_MODELS:
+        model, mmproj, port = lfm3_variant(cfg, key)
+        result[key] = {"configured": bool(model and mmproj), "port": port}
+    return result
 
 
 def register(server, ctx) -> None:
@@ -68,6 +79,7 @@ def register(server, ctx) -> None:
                 "default_voice": cfg.voice or None,
                 "default_model": cfg.model,
                 "lfm3_configured": bool(cfg.lfm3_model and cfg.lfm3_mmproj),
+                "lfm3_models": _lfm3_models(cfg),
                 "lfm3_voice": cfg.lfm3_voice,
                 "lfm3_language": cfg.lfm3_language,
                 "worker_port": cfg.worker_port,

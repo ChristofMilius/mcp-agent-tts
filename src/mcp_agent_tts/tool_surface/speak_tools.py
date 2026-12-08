@@ -26,7 +26,9 @@ Backend selection:
     below on the local GPU, with reference-clip voice cloning.
   * backend="lfm3" runs Liquid AI's LFM3-Omni-2B through a resident
     llama-server. It has fixed voices female/male and no reference-audio
-    cloning. Passing model="lfm3" selects it even without backend=.
+    cloning. Passing model="lfm3" selects it even without backend=;
+    model="lfm3-abliterated" selects the abliterated checkpoint on its own
+    server.
   * If backend= is omitted, a backend-unique model= selects the backend;
     otherwise the configured default backend applies.
 """
@@ -184,7 +186,9 @@ def register(server, ctx) -> None:
                  "nano" (110M, built-in voice, inline tags), "turbo" (350M,
                  same features, more VRAM), "multilingual" (500M, 23 languages,
                  needs a clip) or "original" (500M, English, needs a clip).
-                 LFM3: "lfm3" only. Pass this only on request — see MODEL above.
+                 LFM3: "lfm3" (stock) or "lfm3-abliterated" (same GGUF with
+                 refusal directions ablated). Pass this only on request — see
+                 MODEL above.
         voice:   Chatterbox: name of a reference clip in the voices directory
                  (its filename without extension). Cloning works on every
                  model; turbo/nano fall back to their built-in voice when no

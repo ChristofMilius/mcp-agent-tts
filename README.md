@@ -12,7 +12,9 @@ Backends shipped in this first version:
   paralinguistic tags where the selected model has them.
 - **lfm3** — Liquid AI's LFM3-Omni-2B GGUF through a resident `llama-server`
   `/tts` endpoint. Fixed `female` / `male` voices, 24 kHz WAV output, no
-  reference-audio cloning.
+  reference-audio cloning. Two selectable GGUFs: the stock model (`lfm3`) and an
+  abliterated checkpoint (`lfm3-abliterated`), each on its own resident server
+  so switching between them is a request, not a reload.
 
 For whom: anyone running local TTS models who wants one stable agent-facing
 tool surface instead of one MCP server per engine.
@@ -128,7 +130,7 @@ knobs they accept.
 | `speak` | Queue text for rendering and playback. Accepts `backend=`, `model=`, `voice=`, `language=` and the Chatterbox style knobs. |
 | `tts_status` | Report configured backends, models, device/VRAM, worker state and LFM3 server state. Loads nothing. |
 | `list_voices` | List Chatterbox reference clips, or LFM3's fixed `female` / `male` voices. |
-| `tts_unload` | Evict Chatterbox weights and stop a resident LFM3 server. |
+| `tts_unload` | Evict Chatterbox weights and stop every resident LFM3 server it owns. |
 | `stop_speech` | Cut off current playback and rendering. |
 
 Examples:
@@ -137,10 +139,15 @@ Examples:
 speak("Hello there", backend="chatterbox", model="nano")
 speak("Guten Tag", backend="chatterbox", model="multilingual", voice="narrator", language="de")
 speak("Hello there", backend="lfm3", voice="male", language="en")
+speak("Hello there", model="lfm3-abliterated", voice="male", language="en")
 ```
 
-If `backend` is omitted, `model="lfm3"` selects LFM3; otherwise the configured
-default backend (`chatterbox`) is used.
+If `backend` is omitted, `model="lfm3"` or `model="lfm3-abliterated"` selects
+LFM3; otherwise the configured default backend (`chatterbox`) is used. The two
+LFM3 keys differ only in weights, so they take the same voices and languages.
+Each one is configured by its own `.env` path pair and listens on its own port;
+leaving the abliterated pair empty hides that key and reports why if it is asked
+for.
 
 ## Configuration
 
@@ -165,10 +172,13 @@ LFM3 settings:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MCP_TTS_LFM3_MODEL` | empty | Absolute path to the LFM3 GGUF backbone. |
-| `MCP_TTS_LFM3_MMPROJ` | empty | Absolute path to the LFM3 mmproj GGUF. |
+| `MCP_TTS_LFM3_MODEL` | empty | Absolute path to the stock LFM3 GGUF backbone. |
+| `MCP_TTS_LFM3_MMPROJ` | empty | Absolute path to the stock mmproj GGUF. |
 | `MCP_TTS_LFM3_EXECUTABLE` | `llama-server` | llama.cpp server binary. |
-| `MCP_TTS_LFM3_SERVER_PORT` | `9933` | Loopback port for its HTTP server. |
+| `MCP_TTS_LFM3_SERVER_PORT` | `9933` | Loopback port for the stock model's server. |
+| `MCP_TTS_LFM3_ABLITERATED_MODEL` | empty | Absolute path to the abliterated GGUF. |
+| `MCP_TTS_LFM3_ABLITERATED_MMPROJ` | empty | Absolute path to its mmproj GGUF. |
+| `MCP_TTS_LFM3_ABLITERATED_SERVER_PORT` | `9934` | Loopback port for the abliterated model's server. |
 | `MCP_TTS_LFM3_VOICE` | `male` | `female` or `male`. |
 | `MCP_TTS_LFM3_LANGUAGE` | `en` | Speech language code. |
 | `MCP_TTS_LFM3_NGL` | `99` | Layers offloaded to GPU. |

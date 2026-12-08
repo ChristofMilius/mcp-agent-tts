@@ -26,6 +26,10 @@ _BACKEND_ALIASES = {
     "liquid": BACKEND_LFM3,
     "lfm3-omni": BACKEND_LFM3,
     "lfm3-omni-2b": BACKEND_LFM3,
+    # Model aliases that must also select the backend when backend= is omitted.
+    "abl": BACKEND_LFM3,
+    "abliterated": BACKEND_LFM3,
+    "aa1o": BACKEND_LFM3,
 }
 
 
@@ -72,7 +76,8 @@ BACKEND_SPECS: dict[str, BackendSpec] = {
         note=(
             "Liquid AI LFM3-Omni-2B GGUF through a resident llama-server /tts "
             "endpoint. Fixed female/male voices, 24 kHz WAV, no reference-audio "
-            "cloning. Needs MCP_TTS_LFM3_MODEL and MCP_TTS_LFM3_MMPROJ."
+            "cloning. The stock and abliterated GGUFs each need a model and "
+            "mmproj path (MCP_TTS_LFM3_MODEL and MCP_TTS_LFM3_ABLITERATED_MODEL)."
         ),
     ),
 }

@@ -293,6 +293,20 @@ class Config:
         self.lfm3_startup_timeout_s: int = _env_int("MCP_TTS_LFM3_STARTUP_TIMEOUT", 90)
         self.lfm3_request_timeout_s: int = _env_int("MCP_TTS_LFM3_REQUEST_TIMEOUT", 120)
 
+        #: Second LFM3 GGUF, selected with model="lfm3-abliterated". It gets its
+        #: own port so switching models is a request, not a reload, and so a
+        #: server left resident on one port cannot be mistaken for the other.
+        #: Empty paths disable the key; speaking it then reports why.
+        self.lfm3_abliterated_model: str = os.getenv(
+            "MCP_TTS_LFM3_ABLITERATED_MODEL", ""
+        ).strip()
+        self.lfm3_abliterated_mmproj: str = os.getenv(
+            "MCP_TTS_LFM3_ABLITERATED_MMPROJ", ""
+        ).strip()
+        self.lfm3_abliterated_server_port: int = _env_int(
+            "MCP_TTS_LFM3_ABLITERATED_SERVER_PORT", self.lfm3_server_port + 1
+        )
+
     def __repr__(self) -> str:
         return (
             f"Config("
@@ -316,7 +330,10 @@ class Config:
             f"worker_port={self.worker_port!r}, "
             f"worker_connect_timeout_s={self.worker_connect_timeout_s!r}, "
             f"lfm3_configured={bool(self.lfm3_model and self.lfm3_mmproj)!r}, "
+            f"lfm3_abliterated_configured="
+            f"{bool(self.lfm3_abliterated_model and self.lfm3_abliterated_mmproj)!r}, "
             f"lfm3_port={self.lfm3_server_port!r}, "
+            f"lfm3_abliterated_port={self.lfm3_abliterated_server_port!r}, "
             f"lfm3_voice={self.lfm3_voice!r}, "
             f")"
         )

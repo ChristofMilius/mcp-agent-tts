@@ -43,7 +43,8 @@ Picking a backend:
   * backend="lfm3" runs Liquid AI's LFM3-Omni-2B GGUF through a resident
     llama-server /tts endpoint. It has fixed female/male voices, 24 kHz WAV
     output and no reference-audio cloning. Pass model="lfm3" to select it
-    without naming a backend.
+    without naming a backend. model="lfm3-abliterated" selects the abliterated
+    checkpoint of the same model, which runs on its own resident server.
 
 Voice rules:
   * Chatterbox: voice= / reference_clip= clone a voice on any model; nano/turbo

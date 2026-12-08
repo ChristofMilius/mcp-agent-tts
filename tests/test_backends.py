@@ -22,12 +22,45 @@ from mcp_agent_tts.errors import ToolFault
 from mcp_agent_tts.speak import Speaker
 
 
+def _fake_model_files(tmp_path, stem):
+    """Two files good enough for the path checks; no server ever reads them."""
+    model = tmp_path / f"{stem}.gguf"
+    mmproj = tmp_path / f"{stem}-mmproj.gguf"
+    model.write_bytes(b"gguf")
+    mmproj.write_bytes(b"gguf")
+    return model, mmproj
+
+
+class _FakeProc:
+    """Stand-in for a live llama-server process owned by the engine."""
+
+    def __init__(self) -> None:
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return None
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def wait(self, timeout=None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        self.killed = True
+
+
 class TestBackendResolution:
     def test_explicit_backend_wins_over_model(self):
         assert resolve_backend(BACKEND_LFM3, "nano", BACKEND_CHATTERBOX) == BACKEND_LFM3
 
     def test_model_can_infer_backend(self):
         assert resolve_backend(None, "lfm3", BACKEND_CHATTERBOX) == BACKEND_LFM3
+        assert (
+            resolve_backend(None, "lfm3-abliterated", BACKEND_CHATTERBOX)
+            == BACKEND_LFM3
+        )
         assert resolve_backend(None, "turbo", BACKEND_CHATTERBOX) == BACKEND_CHATTERBOX
 
     def test_default_applies_when_nothing_is_named(self):
@@ -48,6 +81,7 @@ class TestBackendResolution:
     def test_model_aliases_are_resolved_by_owner(self):
         assert get_spec("multi", BACKEND_CHATTERBOX).key == "multilingual"
         assert get_spec("omni", BACKEND_LFM3).key == "lfm3"
+        assert get_spec("abl", BACKEND_LFM3).key == "lfm3-abliterated"
         assert get_spec("turbo", BACKEND_LFM3) is None
 
     def test_lfm3_has_no_paralinguistic_tags(self):
@@ -144,32 +178,132 @@ class TestLfm3Engine:
         assert wav.dtype == np.float32
         assert float(wav[1]) == pytest.approx(0.5)
 
-    def test_status_reports_loaded_and_configured_gguf(self, cfg, monkeypatch):
+    def test_status_reports_both_models_and_the_resident_gguf(self, cfg, monkeypatch):
         cfg.lfm3_model = "Z:/models/base/LFM3-Omni-2B-Q8_0.gguf"
+        cfg.lfm3_mmproj = "Z:/models/base/mmproj-LFM3-Omni-2B-F16.gguf"
+        cfg.lfm3_abliterated_model = "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf"
+        cfg.lfm3_abliterated_mmproj = "Z:/models/abliterated/mmproj-LFM3-AA1o-BF16.gguf"
+        cfg.lfm3_server_port = 9933
+        cfg.lfm3_abliterated_server_port = 9934
         engine = Lfm3Engine(cfg)
 
-        # Nothing resident yet: the configured path is the only thing to report.
-        monkeypatch.setattr(engine, "_props", lambda timeout=1.0: None)
+        # Nothing resident yet: the configured paths are the only thing to report.
+        monkeypatch.setattr(engine, "_props", lambda *args, **kwargs: None)
         status = engine.status()
         assert status["model_path"] is None
         assert status["configured_model_path"] == cfg.lfm3_model
+        assert set(status["models"]) == {"lfm3", "lfm3-abliterated"}
+        assert status["models"]["lfm3"]["port"] == 9933
+        assert status["models"]["lfm3-abliterated"]["port"] == 9934
+        assert status["resident_models"] == []
 
         # A server is up and it is serving a *different* GGUF than the .env now
         # asks for -- the case a path swap leaves behind. Status must say so
         # instead of echoing the config and implying the new file is live.
-        monkeypatch.setattr(
-            engine,
-            "_props",
-            lambda timeout=1.0: {
+        def props(base_url, timeout=1.0):
+            if base_url.endswith(":9933"):
+                return {
+                    "voices": ["female", "male"],
+                    "model_path": "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf",
+                }
+            return {
                 "voices": ["female", "male"],
-                "model_path": "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf",
-            },
-        )
+                "model_path": cfg.lfm3_abliterated_model,
+            }
+
+        monkeypatch.setattr(engine, "_props", props)
         status = engine.status()
         assert status["model_path"] == "Z:/models/abliterated/LFM3-AA1o-Q8_0.gguf"
         assert status["configured_model_path"] == cfg.lfm3_model
+        assert status["resident_models"] == ["lfm3", "lfm3-abliterated"]
 
-    def test_synthesize_uses_fixed_voice_without_reference_audio(self, cfg, monkeypatch):
+    def test_each_model_key_uses_its_own_port_and_gguf(self, cfg, tmp_path):
+        stock_gguf, stock_mmproj = _fake_model_files(tmp_path, "stock")
+        alt_gguf, alt_mmproj = _fake_model_files(tmp_path, "abliterated")
+        cfg.lfm3_model = str(stock_gguf)
+        cfg.lfm3_mmproj = str(stock_mmproj)
+        cfg.lfm3_abliterated_model = str(alt_gguf)
+        cfg.lfm3_abliterated_mmproj = str(alt_mmproj)
+        cfg.lfm3_server_port = 9933
+        cfg.lfm3_abliterated_server_port = 9934
+        engine = Lfm3Engine(cfg)
+
+        stock = engine._server(get_spec("lfm3"))
+        alt = engine._server(get_spec("abl"))
+
+        assert (stock.port, stock.model) == (9933, stock_gguf)
+        assert (alt.port, alt.model) == (9934, alt_gguf)
+
+    def test_refuses_a_resident_server_serving_a_different_gguf(
+        self, cfg, monkeypatch, tmp_path
+    ):
+        model, mmproj = _fake_model_files(tmp_path, "stock")
+        cfg.lfm3_model = str(model)
+        cfg.lfm3_mmproj = str(mmproj)
+        engine = Lfm3Engine(cfg)
+        server = engine._server(get_spec("lfm3"))
+
+        monkeypatch.setattr(
+            engine,
+            "_props",
+            lambda *args, **kwargs: {
+                "voices": ["female", "male"],
+                "model_path": str(tmp_path / "something-else.gguf"),
+            },
+        )
+        with pytest.raises(ToolFault) as exc:
+            engine._ensure_server(server)
+        assert exc.value.reason == "lfm3_model_mismatch"
+        # The fault payload reaches the model, so it must stay path-free.
+        assert exc.value.extra["served"] == "something-else.gguf"
+        assert exc.value.extra["expected"] == model.name
+
+    def test_reuses_a_resident_server_serving_the_configured_gguf(
+        self, cfg, monkeypatch, tmp_path
+    ):
+        model, mmproj = _fake_model_files(tmp_path, "stock")
+        cfg.lfm3_model = str(model)
+        cfg.lfm3_mmproj = str(mmproj)
+        engine = Lfm3Engine(cfg)
+        server = engine._server(get_spec("lfm3"))
+
+        monkeypatch.setattr(
+            engine,
+            "_props",
+            lambda *args, **kwargs: {
+                "voices": ["female", "male"],
+                "model_path": str(model),
+            },
+        )
+        engine._ensure_server(server)
+        assert server.ready is True
+        assert server.proc is None
+
+    def test_unload_stops_every_model_it_owns(self, cfg, tmp_path):
+        stock_gguf, stock_mmproj = _fake_model_files(tmp_path, "stock")
+        alt_gguf, alt_mmproj = _fake_model_files(tmp_path, "abliterated")
+        cfg.lfm3_model = str(stock_gguf)
+        cfg.lfm3_mmproj = str(stock_mmproj)
+        cfg.lfm3_abliterated_model = str(alt_gguf)
+        cfg.lfm3_abliterated_mmproj = str(alt_mmproj)
+        engine = Lfm3Engine(cfg)
+        stock = engine._server(get_spec("lfm3"))
+        alt = engine._server(get_spec("abl"))
+
+        stock.proc, stock.pid = _FakeProc(), 111
+        alt.proc, alt.pid = _FakeProc(), 222
+        result = engine.unload()
+
+        assert result["unloaded"] == ["lfm3", "lfm3-abliterated"]
+        assert result["was_loaded"] is True
+        assert stock.proc is None and alt.proc is None
+
+    def test_synthesize_uses_fixed_voice_without_reference_audio(
+        self, cfg, monkeypatch, tmp_path
+    ):
+        model, mmproj = _fake_model_files(tmp_path, "stock")
+        cfg.lfm3_model = str(model)
+        cfg.lfm3_mmproj = str(mmproj)
         engine = Lfm3Engine(cfg)
         payload = io.BytesIO()
         with wave.open(payload, "wb") as writer:
@@ -178,14 +312,44 @@ class TestLfm3Engine:
             writer.setframerate(24000)
             writer.writeframes(np.zeros(240, dtype="<i2").tobytes())
 
-        monkeypatch.setattr(engine, "_ensure_server", lambda: None)
-        monkeypatch.setattr(engine, "_post_tts", lambda text, voice, language: payload.getvalue())
+        monkeypatch.setattr(engine, "_ensure_server", lambda server: None)
+        monkeypatch.setattr(
+            engine,
+            "_post_tts",
+            lambda server, text, voice, language: payload.getvalue(),
+        )
         result = engine.synthesize("Hello.", "lfm3", voice="female", language="de")
         assert result["voice"] == "female"
         assert result["language"] == "de"
         assert result["backend"] == BACKEND_LFM3
         assert result["reference_clip_used"] is False
         assert result["sample_rate"] == 24000
+        assert result["device"] == f"llama-server:{cfg.lfm3_server_port}"
+
+    def test_abliterated_key_reaches_its_own_engine(
+        self, cfg, monkeypatch, tmp_path
+    ):
+        model, mmproj = _fake_model_files(tmp_path, "abliterated")
+        cfg.lfm3_abliterated_model = str(model)
+        cfg.lfm3_abliterated_mmproj = str(mmproj)
+        cfg.lfm3_abliterated_server_port = 9934
+        engine = Lfm3Engine(cfg)
+        payload = io.BytesIO()
+        with wave.open(payload, "wb") as writer:
+            writer.setnchannels(1)
+            writer.setsampwidth(2)
+            writer.setframerate(24000)
+            writer.writeframes(np.zeros(240, dtype="<i2").tobytes())
+
+        monkeypatch.setattr(engine, "_ensure_server", lambda server: None)
+        monkeypatch.setattr(
+            engine,
+            "_post_tts",
+            lambda server, text, voice, language: payload.getvalue(),
+        )
+        result = engine.synthesize("Hello.", "abl", voice="male", language="en")
+        assert result["model"] == "lfm3-abliterated"
+        assert result["device"] == "llama-server:9934"
 
 
 class TestSpeakerBackendValidation:

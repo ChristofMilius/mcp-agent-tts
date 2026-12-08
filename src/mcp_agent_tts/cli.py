@@ -141,6 +141,8 @@ def _cmd_panel_stop(args) -> int:
 
 
 def _cmd_doctor(args) -> int:
+    from mcp_agent_tts.backends.lfm3.engine import lfm3_variant
+    from mcp_agent_tts.backends.lfm3.registry import MODEL_SPECS as LFM3_MODELS
     from mcp_agent_tts.config import Config
     from mcp_agent_tts.engine import TtsEngine
     from mcp_agent_tts.playback import player_available
@@ -171,10 +173,12 @@ def _cmd_doctor(args) -> int:
     print(f"    chunk size   : {cfg.max_chunk_chars} chars")
     print(f"    chunk pause  : {cfg.chunk_pause_ms} ms")
     print(f"    worker port  : {cfg.worker_port} (server forwards speak() here)")
-    print(
-        f"    lfm3         : configured={bool(cfg.lfm3_model and cfg.lfm3_mmproj)}, "
-        f"server port {cfg.lfm3_server_port}, voice {cfg.lfm3_voice}"
-    )
+    for key in LFM3_MODELS:
+        model, mmproj, port = lfm3_variant(cfg, key)
+        print(
+            f"    {key:12s} : configured={bool(model and mmproj)}, "
+            f"server port {port}, voice {cfg.lfm3_voice}"
+        )
 
     engine = TtsEngine(cfg)
     status = engine.status()
@@ -430,7 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--backend", default=None, help="chatterbox | lfm3 (default: configured backend)"
     )
     p_speak.add_argument(
-        "--model", default=None, help="nano | turbo | multilingual | original | lfm3"
+        "--model",
+        default=None,
+        help=(
+            "nano | turbo | multilingual | original | lfm3 | lfm3-abliterated"
+        ),
     )
     p_speak.add_argument(
         "--voice", default=None, help="Chatterbox clip name, or LFM3 female/male."

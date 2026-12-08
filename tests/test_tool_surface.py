@@ -315,6 +315,27 @@ class TestStatusAndControl:
         assert "worker_not_running" in body["worker_note"]
         assert body["models"]
 
+    def test_status_lists_both_lfm3_models_separately(self, tools, cfg):
+        # Both GGUFs are selectable, so readiness must be reported per model
+        # rather than as one lfm3_configured flag: either path pair can be
+        # missing on its own.
+        cfg.lfm3_model = "Z:/models/base/LFM3-Omni-2B-Q8_0.gguf"
+        cfg.lfm3_mmproj = "Z:/models/base/mmproj-LFM3-Omni-2B-F16.gguf"
+        cfg.lfm3_abliterated_model = ""
+        cfg.lfm3_abliterated_mmproj = ""
+        body = _body(tools["tts_status"]())
+
+        assert body["lfm3_models"] == {
+            "lfm3": {"configured": True, "port": cfg.lfm3_server_port},
+            "lfm3-abliterated": {
+                "configured": False,
+                "port": cfg.lfm3_abliterated_server_port,
+            },
+        }
+        assert {"key": "lfm3-abliterated", "backend": "lfm3"}.items() <= next(
+            m for m in body["models"] if m["key"] == "lfm3-abliterated"
+        ).items()
+
     def test_unload_asks_the_worker(self, tools, worker):
         body = _body(tools["tts_unload"]())
 
