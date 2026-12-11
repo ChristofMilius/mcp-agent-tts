@@ -5,8 +5,8 @@ This mirrors the LFM3 backend shape: a GGUF+mmproj model served by a resident
 llama-server `/tts` endpoint. The registry stays small and config-driven.
 
 Voice/language support depends on the specific Qwen3-TTS build and the
-llama-server build serving it. We expose a conservative fixed-voice interface
-(no reference-audio cloning) and keep defaults configurable via .env.
+llama-server build serving it. The Base model clones from reference audio in
+the voices directory; a missing transcript sidecar is generated with Whisper.
 """
 
 from __future__ import annotations
@@ -31,25 +31,25 @@ SPEECH_LANGUAGES: dict[str, str] = {
     "ru": "Russian",
 }
 
-# Conservative default. The actual built-in voice names depend on the server/model;
-# this can be adjusted via MCP_TTS_QWEN3_TTS_VOICE and by extending this tuple.
-VOICES: tuple[str, ...] = ("default", "female", "male")
+# Qwen3-TTS Base GGUF has no reliable named gender presets in this setup.
+# We treat voices as reference clips from the voices directory (cloning).
+VOICES: tuple[str, ...] = ()
 
 MODEL_SPECS: dict[str, ModelSpec] = {
     MODEL_QWEN3_TTS: ModelSpec(
         key=MODEL_QWEN3_TTS,
-        label="Qwen3-TTS 1.7B (GGUF)",
+        label="Qwen3-TTS 1.7B Base (GGUF)",
         module="mcp_agent_tts.backends.qwen3_tts.engine",
         attr="Qwen3TtsEngine",
         params="1.7B",
         languages="multilingual (server-dependent)",
-        stock_voice=True,
-        honored_knobs=frozenset({"voice", "language"}),
-        defaults={"voice": "default", "language": "en"},
+        stock_voice=False,
+        honored_knobs=frozenset({"voice", "language", "reference_clip"}),
+        defaults={"language": "en"},
         note=(
-            "Qwen3-TTS GGUF+mmproj rendered through a resident llama-server /tts "
-            "endpoint. Voice/language support depends on the serving build; "
-            "no reference-audio cloning in this backend."
+            "Qwen3-TTS Base GGUF+mmproj rendered through a resident llama-server /tts "
+            "endpoint. Uses reference-audio cloning from the voices directory; "
+            "a missing .txt transcript sidecar is auto-created with Whisper before inference."
         ),
     ),
 }
@@ -84,7 +84,7 @@ def describe_models() -> list[dict]:
             "parameters": spec.params,
             "languages": spec.languages,
             "stock_voice": spec.stock_voice,
-            "requires_reference_clip": False,
+            "requires_reference_clip": not spec.stock_voice,
             "voices": list(VOICES),
             "note": spec.note,
         }

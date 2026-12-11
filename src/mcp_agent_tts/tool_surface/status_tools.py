@@ -97,6 +97,7 @@ def register(server, ctx) -> None:
                 "qwen3_tts_models": _qwen3_tts_models(cfg),
                 "qwen3_tts_voice": cfg.qwen3_tts_voice,
                 "qwen3_tts_language": cfg.qwen3_tts_language,
+                "qwen3_tts_voice_cloning": True,
                 "worker_port": cfg.worker_port,
                 "multilingual_languages": SUPPORTED_LANGUAGES,
                 "multilingual_t3_models": sorted(T3_MODELS),

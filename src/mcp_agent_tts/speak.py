@@ -464,7 +464,13 @@ def _validate_knobs(knobs: dict[str, float | int | bool | None]) -> None:
             )
 
 
-def _resolve_clip(voices_dir: Path, voice: str | None, reference_clip: str | None) -> str | None:
+def _resolve_clip(
+    voices_dir: Path,
+    voice: str | None,
+    reference_clip: str | None,
+    *,
+    fallback_hint: str = "Or use model='turbo', which needs no reference clip.",
+) -> str | None:
     """Turn voice=/reference_clip= into a validated path, or None."""
     if voice and reference_clip:
         raise ToolFault(
@@ -473,7 +479,7 @@ def _resolve_clip(voices_dir: Path, voice: str | None, reference_clip: str | Non
             "(an explicit path), not both.",
         )
     if voice:
-        return str(resolve_voice(voices_dir, voice))
+        return str(resolve_voice(voices_dir, voice, fallback_hint=fallback_hint))
     if reference_clip:
         candidate = Path(reference_clip).expanduser()
         if not candidate.is_file():
@@ -722,26 +728,26 @@ class Speaker:
                 "language": lang,
             }
         elif backend_key == BACKEND_QWEN3_TTS:
-            # qwen3-tts is served via llama-server like LFM3. Keep it conservative:
-            # built-in voices only (no reference-audio cloning) unless confirmed.
-            if reference_clip:
-                raise ToolFault(
-                    "voice_cloning_unsupported",
-                    "qwen3-tts has no reference-audio voice cloning in this backend. "
-                    "Use a configured built-in voice instead.",
-                    supported=list(qwen3_tts_registry.VOICES),
-                )
-            chosen_voice = qwen3_tts_registry.normalize_voice(
-                voice or cfg.qwen3_tts_voice
+            # Qwen3-TTS Base is a reference-audio cloning model. We use the voices
+            # directory as the clip pool and auto-create a .txt transcript sidecar
+            # (via Whisper) before inference when missing.
+            if not voice and not reference_clip:
+                voice = cfg.qwen3_tts_voice or cfg.voice or None
+            chosen_voice = voice
+            clip = _resolve_clip(
+                cfg.voices_dir,
+                voice,
+                reference_clip,
+                fallback_hint="Or point reference_clip= at a wav/mp3/flac file.",
             )
-            if chosen_voice not in qwen3_tts_registry.VOICES:
+            if clip is None:
                 raise ToolFault(
-                    "unsupported_voice",
-                    f"qwen3-tts voices are {', '.join(qwen3_tts_registry.VOICES)}; "
-                    f"got {voice!r}.",
-                    supported=list(qwen3_tts_registry.VOICES),
+                    "reference_clip_required",
+                    "qwen3-tts (Base) needs a reference audio clip from the voices directory. "
+                    "Pass voice=<name from list_voices> or reference_clip=<path>.",
+                    model=spec.key,
+                    requires=["voice", "reference_clip"],
                 )
-            clip = None
             ignored = [name for name, value in style_knobs.items() if value is not None]
             if ignored:
                 logger.warning(
@@ -752,6 +758,7 @@ class Speaker:
             knobs = {
                 "backend": backend_key,
                 "voice": chosen_voice,
+                "reference_clip": clip,
                 "language": lang,
             }
         else:

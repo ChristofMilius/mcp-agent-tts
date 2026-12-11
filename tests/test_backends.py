@@ -12,6 +12,7 @@ from mcp_agent_tts.backends.lfm3.engine import Lfm3Engine
 from mcp_agent_tts.backends.registry import (
     BACKEND_CHATTERBOX,
     BACKEND_LFM3,
+    BACKEND_QWEN3_TTS,
     get_spec,
     normalize_backend,
     resolve_backend,
@@ -122,11 +123,9 @@ class TestDispatcher:
             )(),
         )
         status = engine.status()
-        assert [item["key"] for item in status["backends"]] == [
-            BACKEND_CHATTERBOX,
-            BACKEND_LFM3,
-        ]
-        assert set(status["engines"]) == {BACKEND_CHATTERBOX, BACKEND_LFM3}
+        expected = [BACKEND_CHATTERBOX, BACKEND_LFM3, BACKEND_QWEN3_TTS]
+        assert [item["key"] for item in status["backends"]] == expected
+        assert set(status["engines"]) == set(expected)
 
     def test_is_loaded_falls_back_to_status_result(self, cfg):
         engine = TtsEngine(cfg)
@@ -350,6 +349,119 @@ class TestLfm3Engine:
         result = engine.synthesize("Hello.", "abl", voice="male", language="en")
         assert result["model"] == "lfm3-abliterated"
         assert result["device"] == "llama-server:9934"
+
+
+class TestQwen3Engine:
+    def test_language_validation(self, cfg):
+        from mcp_agent_tts.backends.qwen3_tts.engine import Qwen3TtsEngine
+
+        engine = Qwen3TtsEngine(cfg)
+        assert engine._language(" DE ") == "de"
+        with pytest.raises(ToolFault) as exc:
+            engine._language("xx")
+        assert exc.value.reason == "unsupported_language"
+
+    def test_has_no_fixed_server_voice(self, cfg):
+        from mcp_agent_tts.backends.qwen3_tts.engine import Qwen3TtsEngine
+
+        # Base clones from the clip; a voice name is not a server preset.
+        assert Qwen3TtsEngine(cfg)._voice("female") is None
+
+    def test_clone_sends_the_clip_and_transcript(self, cfg, monkeypatch, tmp_path):
+        from types import SimpleNamespace
+
+        from mcp_agent_tts.backends.qwen3_tts.engine import Qwen3TtsEngine
+
+        clip = tmp_path / "narrator.wav"
+        clip.write_bytes(b"RIFF")
+        engine = Qwen3TtsEngine(cfg)
+        seen = {}
+
+        def fake_transcript(clip_path, **kwargs):
+            seen["transcript_for"] = clip_path
+            return "hello there"
+
+        def fake_post(_server, text, **kwargs):
+            seen["post"] = {"text": text, **kwargs}
+            payload = io.BytesIO()
+            with wave.open(payload, "wb") as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(24000)
+                writer.writeframes(np.zeros(240, dtype="<i2").tobytes())
+            return payload.getvalue()
+
+        monkeypatch.setattr("mcp_agent_tts.transcribe.ensure_transcript", fake_transcript)
+        monkeypatch.setattr(engine, "_server", lambda spec: SimpleNamespace(port=9935))
+        monkeypatch.setattr(engine, "_ensure_server", lambda server: None)
+        monkeypatch.setattr(engine, "_post_tts", fake_post)
+
+        result = engine.synthesize(
+            "Hello.", "qwen3-tts", voice="narrator", reference_clip=str(clip), language="en"
+        )
+
+        assert seen["transcript_for"] == clip
+        assert seen["post"]["reference_clip"] == clip
+        assert seen["post"]["reference_text"] == "hello there"
+        assert result["reference_clip_used"] is True
+        assert result["reference_text_used"] is True
+        assert result["voice"] == "narrator"
+
+    def test_missing_clip_is_reported(self, cfg, tmp_path):
+        from mcp_agent_tts.backends.qwen3_tts.engine import Qwen3TtsEngine
+
+        with pytest.raises(ToolFault) as exc:
+            Qwen3TtsEngine(cfg).synthesize(
+                "Hello.", "qwen3-tts", reference_clip=str(tmp_path / "gone.wav")
+            )
+        assert exc.value.reason == "reference_clip_not_found"
+
+    def test_clone_request_is_multipart_and_omits_voice(self, cfg, monkeypatch, tmp_path):
+        from types import SimpleNamespace
+
+        from mcp_agent_tts.backends.qwen3_tts.engine import Qwen3TtsEngine
+
+        clip = tmp_path / "narrator.wav"
+        clip.write_bytes(b"RIFFdata")
+        captured = {}
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"audio"
+
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            return Response()
+
+        monkeypatch.setattr(
+            "mcp_agent_tts.backends.qwen3_tts.engine.urllib.request.urlopen",
+            fake_urlopen,
+        )
+
+        payload = Qwen3TtsEngine(cfg)._post_tts(
+            SimpleNamespace(base_url="http://127.0.0.1:9935"),
+            "Hello.",
+            voice="narrator",
+            language="en",
+            reference_clip=clip,
+            reference_text="hello there",
+        )
+
+        assert payload == b"audio"
+        request = captured["request"]
+        assert request.headers["Content-type"].startswith("multipart/form-data; boundary=")
+        body = request.data
+        assert b'name="speaker_ref_text"' in body
+        assert b"hello there" in body
+        assert b'name="speaker_ref"; filename="narrator.wav"' in body
+        # A predefined voice cannot be combined with speaker_ref.
+        assert b'name="voice"' not in body
 
 
 class TestSpeakerBackendValidation:

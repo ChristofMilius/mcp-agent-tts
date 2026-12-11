@@ -361,6 +361,23 @@ class TestStatusAndControl:
         assert body["reason"] == "worker_not_running"
 
 
+class TestQwen3VoiceInventory:
+    def test_lists_clips_with_their_transcript_state(self, tools, cfg):
+        cfg.voices_dir.mkdir(parents=True, exist_ok=True)
+        (cfg.voices_dir / "narrator.wav").write_bytes(b"RIFF" + b"\0" * 32)
+        (cfg.voices_dir / "narrator.txt").write_text("hello\n", encoding="utf-8")
+        (cfg.voices_dir / "other.wav").write_bytes(b"RIFF" + b"\0" * 32)
+
+        body = _body(tools["list_voices"](backend="qwen3-tts"))
+
+        assert body["status"] == "ok"
+        assert body["voice_cloning"] is True
+        voices = {v["name"]: v for v in body["voices"]}
+        assert voices["narrator"]["has_transcript"] is True
+        assert voices["other"]["has_transcript"] is False
+        assert all(v["requires_reference_clip"] for v in voices.values())
+
+
 class TestWorkerConfig:
     def test_the_tool_and_the_worker_read_the_same_port(self, cfg, tools, worker):
         # If these ever diverge, speak() reports worker_not_running while a

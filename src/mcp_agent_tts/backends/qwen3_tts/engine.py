@@ -5,8 +5,9 @@ Mirrors the LFM3 backend: keep one llama-server process alive per configured
 model and POST chunks to /tts. The server owns the model; this backend returns
 plain numpy PCM for the shared audio pipeline.
 
-This backend is intentionally conservative: fixed built-in voices (no
-reference-audio cloning) because cloning support depends on the serving build.
+This backend mirrors the LFM3 server lifecycle: one llama-server per configured
+model, reused across chunks. Qwen3-TTS Base clones from a reference clip in the
+voices directory (with an auto-created Whisper transcript sidecar when missing).
 All paths/ports/voice defaults come from Config/.env (no hardcoded model paths).
 """
 
@@ -94,12 +95,13 @@ class Qwen3TtsEngine:
         self._servers: dict[str, _Server] = {}
 
     # -- helpers --------------------------------------------------------------
-    def _voice(self, requested: str | None) -> str:
-        value = (
-            normalize_voice(requested)
-            or normalize_voice(self.cfg.qwen3_tts_voice)
-            or "default"
-        )
+    def _voice(self, requested: str | None) -> str | None:
+        """Resolve a fixed server voice, or None when the model clones from clips."""
+        if not VOICES:
+            return None
+        value = normalize_voice(requested) or normalize_voice(self.cfg.qwen3_tts_voice)
+        if value is None:
+            return None
         if value not in VOICES:
             raise ToolFault(
                 "unsupported_voice",
@@ -227,8 +229,10 @@ class Qwen3TtsEngine:
             str(self.cfg.qwen3_tts_ctx),
             "--tts-lang",
             language,
-            "--tts-voice",
-            voice,
+        ]
+        if voice:
+            args += ["--tts-voice", voice]
+        args += [
             "--host",
             "127.0.0.1",
             "--port",
@@ -296,21 +300,76 @@ class Qwen3TtsEngine:
         server.ready = False
         return was_running
 
-    def _post_tts(self, server: _Server, text: str, voice: str, language: str) -> bytes:
-        body = json.dumps(
-            {
+    def _post_tts(
+        self,
+        server: _Server,
+        text: str,
+        *,
+        voice: str | None = None,
+        language: str,
+        reference_clip: Path | None = None,
+        reference_text: str | None = None,
+    ) -> bytes:
+        # Base Qwen3-TTS uses reference-audio cloning. When a clip is provided,
+        # send multipart form so llama-server receives speaker_ref (+ transcript).
+        if reference_clip is not None:
+            boundary = f"----mcp-agent-tts-{int(time.time() * 1000)}"
+            parts: list[bytes] = []
+
+            def field(name: str, value: str) -> None:
+                parts.append(
+                    (
+                        f"--{boundary}\r\n"
+                        f"Content-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+                        f"{value}\r\n"
+                    ).encode("utf-8")
+                )
+
+            field("input", text)
+            field("lang", language)
+            field("response_format", "wav")
+            # A predefined voice cannot be combined with speaker_ref, and the
+            # reference clip is what defines the speaker here.
+            if reference_text:
+                field("speaker_ref_text", reference_text)
+            data = reference_clip.read_bytes()
+            mime = (
+                "audio/wav"
+                if reference_clip.suffix.lower() == ".wav"
+                else "application/octet-stream"
+            )
+            parts.append(
+                (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="speaker_ref"; '
+                    f'filename="{reference_clip.name}"\r\n'
+                    f"Content-Type: {mime}\r\n\r\n"
+                ).encode("utf-8")
+            )
+            parts.append(data)
+            parts.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+            body = b"".join(parts)
+            request = urllib.request.Request(
+                f"{server.base_url}/tts",
+                data=body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                method="POST",
+            )
+        else:
+            payload = {
                 "input": text,
                 "lang": language,
-                "voice": voice,
                 "response_format": "wav",
             }
-        ).encode("utf-8")
-        request = urllib.request.Request(
-            f"{server.base_url}/tts",
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+            if voice:
+                payload["voice"] = voice
+            body = json.dumps(payload).encode("utf-8")
+            request = urllib.request.Request(
+                f"{server.base_url}/tts",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
         try:
             with urllib.request.urlopen(
                 request, timeout=self.cfg.qwen3_tts_request_timeout_s
@@ -369,31 +428,58 @@ class Qwen3TtsEngine:
                 f"Unknown qwen3-tts model {model_key!r}. Use one of {sorted(MODEL_SPECS)}.",
                 supported=sorted(MODEL_SPECS),
             )
-        if knobs.get("reference_clip"):
-            raise ToolFault(
-                "voice_cloning_unsupported",
-                "qwen3-tts has no reference-audio voice cloning in this backend. "
-                "Use a configured built-in voice.",
-            )
 
-        voice = self._voice(knobs.get("voice"))
+        reference_clip = knobs.get("reference_clip")
+        reference_text = knobs.get("reference_text")
+        clip_path: Path | None = None
+        if reference_clip:
+            clip_path = Path(str(reference_clip)).expanduser()
+            if not clip_path.is_file():
+                raise ToolFault(
+                    "reference_clip_not_found",
+                    f"No reference clip at {str(clip_path)!r}.",
+                )
+            if not reference_text:
+                from mcp_agent_tts.transcribe import ensure_transcript
+
+                reference_text = ensure_transcript(
+                    clip_path,
+                    python=self.cfg.whisper_python,
+                    model=self.cfg.whisper_model,
+                    device=self.cfg.whisper_device,
+                    language=self.cfg.whisper_language,
+                )
+
+        # The clip defines the speaker; a voice name is only a label in clone
+        # mode. Fall back to the configured default only when neither is given.
+        voice = normalize_voice(knobs.get("voice"))
+        if voice is None and clip_path is None:
+            voice = normalize_voice(self.cfg.qwen3_tts_voice)
         language = self._language(knobs.get("language"))
         server = self._server(spec)
         self._ensure_server(server)
 
         started = time.perf_counter()
-        payload = self._post_tts(server, text, voice, language)
+        payload = self._post_tts(
+            server,
+            text,
+            voice=voice,
+            language=language,
+            reference_clip=clip_path,
+            reference_text=reference_text,
+        )
         wav, sample_rate = self._decode_wav(payload)
         elapsed = time.perf_counter() - started
 
         logger.info(
-            "[qwen3-tts] %s: synthesized %d chars in %.2fs (%d samples @ %d Hz, voice=%s)",
+            "[qwen3-tts] %s: synthesized %d chars in %.2fs (%d samples @ %d Hz, voice=%s, clip=%s)",
             spec.key,
             len(text),
             elapsed,
             len(wav),
             sample_rate,
-            voice,
+            voice or "clip",
+            clip_path.name if clip_path else None,
         )
         return {
             "wav": wav,
@@ -404,8 +490,10 @@ class Qwen3TtsEngine:
             "elapsed_s": round(elapsed, 2),
             "chars": len(text),
             "language": language,
-            "voice": voice,
-            "reference_clip_used": False,
+            "voice": voice or (clip_path.stem if clip_path else None),
+            "reference_clip": str(clip_path) if clip_path else None,
+            "reference_clip_used": bool(clip_path),
+            "reference_text_used": bool(reference_text),
         }
 
     def status(self) -> dict[str, Any]:
@@ -480,9 +568,9 @@ class Qwen3TtsEngine:
         return {
             "backend": "qwen3-tts",
             "voices": list(VOICES),
-            "fixed": True,
-            "voice_cloning": False,
-            "note": "qwen3-tts speaks with built-in server voices; reference clips are not used by this backend.",
+            "fixed": False,
+            "voice_cloning": True,
+            "note": "qwen3-tts (Base) clones from reference clips in the voices directory; missing .txt transcript sidecars are auto-created with Whisper before inference.",
         }
 
 

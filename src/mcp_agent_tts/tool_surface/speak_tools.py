@@ -199,7 +199,9 @@ def register(server, ctx) -> None:
                  model; turbo/nano fall back to their built-in voice when no
                  clip is given. multilingual/original require a clip.
                  LFM3: fixed "female" or "male", not a clip name.
-        reference_clip: Chatterbox only. Path to a wav/mp3/flac clip, as an
+                 qwen3-tts: name of a reference clip in the voices directory
+                 (Base model clones from reference audio).
+        reference_clip: Chatterbox/qwen3-tts. Path to a wav/mp3/flac clip, as an
                  alternative to voice=. Supply as much clean continuous speech
                  as you have. Short references measurably increase fine clicks
                  and crackle: a 40 s reference beat an 11.8 s excerpt of the
@@ -209,8 +211,10 @@ def register(server, ctx) -> None:
                  adds artefacts. A mastered or compressed recording is fine.
                  Sample rate and channel count need not match anything. LFM3
                  refuses this argument with voice_cloning_unsupported.
+                 For qwen3-tts, a missing <clip-stem>.txt transcript sidecar is
+                 auto-created with Whisper before inference and then reused.
         language: ISO 639-1 code. Chatterbox accepts it on "multilingual" only
-                 (e.g. "de", "en", "fr"); LFM3 accepts it on its single model.
+                 (e.g. "de", "en", "fr"); LFM3 and qwen3-tts accept it on their models.
         t3_model: "v2" (default) or "v3" — multilingual checkpoint.
         temperature: sampling temperature (0.05-5.0). Honored by all models.
         top_p: nucleus-sampling cutoff (0.0-1.0). Honored by all models.

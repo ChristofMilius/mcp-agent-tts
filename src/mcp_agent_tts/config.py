@@ -317,7 +317,7 @@ class Config:
         )
         self.qwen3_tts_server_port: int = _env_int("MCP_TTS_QWEN3_TTS_SERVER_PORT", 9935)
         self.qwen3_tts_voice: str = (
-            os.getenv("MCP_TTS_QWEN3_TTS_VOICE", "female").strip().lower() or "female"
+            os.getenv("MCP_TTS_QWEN3_TTS_VOICE", "").strip().lower()
         )
         self.qwen3_tts_language: str = (
             os.getenv("MCP_TTS_QWEN3_TTS_LANGUAGE", "en").strip().lower() or "en"
@@ -330,6 +330,17 @@ class Config:
         self.qwen3_tts_request_timeout_s: int = _env_int(
             "MCP_TTS_QWEN3_TTS_REQUEST_TIMEOUT", 120
         )
+
+        # -- Whisper transcription (auto-creates reference-clip transcripts) --
+        # Optional: when a qwen3-tts reference clip has no sidecar transcript,
+        # the backend can transcribe it once and cache <clip-stem>.txt next to it.
+        # Prefer an explicit python that has openai-whisper installed.
+        self.whisper_python: str = os.getenv("MCP_TTS_WHISPER_PYTHON", "").strip()
+        self.whisper_model: str = (
+            os.getenv("MCP_TTS_WHISPER_MODEL", "turbo").strip() or "turbo"
+        )
+        self.whisper_device: str = os.getenv("MCP_TTS_WHISPER_DEVICE", "").strip()
+        self.whisper_language: str = os.getenv("MCP_TTS_WHISPER_LANGUAGE", "").strip()
 
     def __repr__(self) -> str:
         return (

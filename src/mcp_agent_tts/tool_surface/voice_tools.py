@@ -10,11 +10,13 @@ stop_speech:  cut off playback of a long utterance — the audible equivalent of
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from mcp_agent_tts.backends.lfm3.registry import VOICES as LFM3_VOICES
 from mcp_agent_tts.backends.registry import (
     BACKEND_CHATTERBOX,
     BACKEND_LFM3,
+    BACKEND_QWEN3_TTS,
     BACKEND_SPECS,
     normalize_backend,
 )
@@ -52,6 +54,11 @@ def register(server, ctx) -> None:
         reference-audio cloning, so its voices are fixed rather than files on
         disk.
 
+        qwen3-tts: the reference clips in the voices directory, each with
+        whether a transcript sidecar (<clip-stem>.txt) already exists. The
+        Base model needs a clip; a missing sidecar is generated with Whisper
+        before the first synthesis and then reused.
+
         For good Chatterbox cloning use as much clean single-speaker audio as
         you have, not a short excerpt — clipping a good recording down
         measurably adds fine clicks and crackle. A mastered or compressed source
@@ -85,6 +92,31 @@ def register(server, ctx) -> None:
                         ],
                         "voice_cloning": False,
                         "note": "Pass female or male as voice= to speak().",
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            if selected == BACKEND_QWEN3_TTS:
+                voices = _scan_voices(voices_dir)
+                for v in voices:
+                    clip = Path(v["path"])
+                    sidecar = clip.with_suffix(".txt")
+                    v["transcript_path"] = str(sidecar)
+                    v["has_transcript"] = sidecar.is_file()
+                    v["requires_reference_clip"] = True
+                return json.dumps(
+                    {
+                        "status": "ok",
+                        "backend": BACKEND_QWEN3_TTS,
+                        "voices_dir": str(voices_dir),
+                        "count": len(voices),
+                        "voices": voices,
+                        "voice_cloning": True,
+                        "note": (
+                            "qwen3-tts (Base) clones from a reference clip. "
+                            "Pick a voice name from this directory; a missing .txt transcript sidecar "
+                            "is auto-created with Whisper before inference."
+                        ),
                     },
                     indent=2,
                     ensure_ascii=False,

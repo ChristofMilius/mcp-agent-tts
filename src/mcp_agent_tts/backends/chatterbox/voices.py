@@ -150,7 +150,12 @@ def list_voices(voices_dir: Path) -> list[dict]:
     return entries
 
 
-def resolve_voice(voices_dir: Path, name: str) -> Path:
+def resolve_voice(
+    voices_dir: Path,
+    name: str,
+    *,
+    fallback_hint: str = "Or use model='turbo', which needs no reference clip.",
+) -> Path:
     """
     Map a voice name to a clip inside `voices_dir`.
 
@@ -166,7 +171,7 @@ def resolve_voice(voices_dir: Path, name: str) -> Path:
             "wav/mp3 of the target speaker in there -- as much continuous clean "
             "speech as you have, since short references measurably crackle, "
             "though under ~5 s is genuinely too little. Do not normalise it. "
-            "Or use model='turbo', which needs no reference clip.",
+            + fallback_hint,
         )
 
     wanted = name.strip()

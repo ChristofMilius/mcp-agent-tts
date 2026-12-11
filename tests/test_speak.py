@@ -249,6 +249,39 @@ class TestReferenceClipResolution:
         assert exc.value.reason == "unsupported_reference_format"
 
 
+class TestQwen3ReferenceRoute:
+    @pytest.fixture
+    def voices_dir(self, cfg):
+        cfg.voices_dir.mkdir(parents=True, exist_ok=True)
+        (cfg.voices_dir / "narrator.wav").write_bytes(b"RIFF" + b"\0" * 32)
+        return cfg.voices_dir
+
+    def test_without_a_clip_it_is_refused(self, cfg, fake_engine):
+        with pytest.raises(ToolFault) as exc:
+            Speaker(cfg, fake_engine).submit("Hello.", backend="qwen3-tts")
+        assert exc.value.reason == "reference_clip_required"
+        assert fake_engine.calls == []
+
+    def test_voice_name_resolves_to_the_clip(self, cfg, fake_engine, voices_dir):
+        run(cfg, fake_engine, backend="qwen3-tts", voice="narrator", language="de")
+        call = fake_engine.calls[0]
+        assert call["reference_clip"].endswith("narrator.wav")
+        assert call["language"] == "de"
+        assert call["backend"] == "qwen3-tts"
+
+    def test_configured_default_voice_is_used(self, cfg, fake_engine, voices_dir):
+        cfg.qwen3_tts_voice = "narrator"
+        run(cfg, fake_engine, backend="qwen3-tts")
+        assert fake_engine.calls[0]["reference_clip"].endswith("narrator.wav")
+
+    def test_rejects_an_unknown_language(self, cfg, fake_engine, voices_dir):
+        with pytest.raises(ToolFault) as exc:
+            Speaker(cfg, fake_engine).submit(
+                "Hello.", backend="qwen3-tts", voice="narrator", language="xx"
+            )
+        assert exc.value.reason == "unsupported_language"
+
+
 class TestDefaultVoice:
     def test_used_when_the_call_names_no_voice(self, cfg, fake_engine, narrator):
         # MCP_TTS_VOICE behaves exactly as if the caller had passed voice=.

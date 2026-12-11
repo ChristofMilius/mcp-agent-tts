@@ -15,10 +15,12 @@ Backends shipped in this version:
   reference-audio cloning. Two selectable GGUFs: the stock model (`lfm3`) and an
   abliterated checkpoint (`lfm3-abliterated`), each on its own resident server
   so switching between them is a request, not a reload.
-- **qwen3-tts** - Qwen3-TTS GGUF+mmproj through a resident `llama-server`
-  `/tts` endpoint (same integration pattern as LFM3). Built-in server voices,
-  24 kHz WAV output, no reference-audio cloning in this backend. Configure the
-  GGUF/mmproj paths via `.env`.
+- **qwen3-tts** - Qwen3-TTS Base GGUF+mmproj through a resident `llama-server`
+  `/tts` endpoint (same integration pattern as LFM3). Reference-audio cloning
+  from clips in the voices directory (24 kHz WAV output). If a clip has no
+  `<clip-stem>.txt` transcript sidecar, the worker transcribes it once with
+  Whisper and caches the sidecar before inference. Configure GGUF/mmproj paths
+  via `.env`.
 
 For whom: anyone running local TTS models who wants one stable agent-facing
 tool surface instead of one MCP server per engine.
@@ -27,9 +29,9 @@ tool surface instead of one MCP server per engine.
 
 The generic harness is based on the validated `mcp-agent-chatterbox` pipeline.
 Chatterbox, LFM3 and qwen3-tts are backends behind the same queue/playback/tool
-surface. qwen3-tts uses the llama.cpp GGUF+mmproj `/tts` route (like LFM3);
-its exact built-in voice names/language codes depend on the serving
-`llama-server` build.
+surface. qwen3-tts uses the llama.cpp GGUF+mmproj `/tts` route (like LFM3) and,
+for the Base model, clones from a reference clip in `voices_dir` (auto-creating
+a missing `.txt` transcript sidecar via Whisper before inference).
 
 ## Install
 
@@ -137,7 +139,7 @@ knobs they accept.
 |---|---|
 | `speak` | Queue text for rendering and playback. Accepts `backend=`, `model=`, `voice=`, `language=` and the Chatterbox style knobs. |
 | `tts_status` | Report configured backends, models, device/VRAM, worker state and resident llama-server state. Loads nothing. |
-| `list_voices` | List Chatterbox reference clips, or fixed built-in voices for LFM3/qwen3-tts. |
+| `list_voices` | List reference clips (Chatterbox/qwen3-tts), or fixed built-in voices for LFM3. |
 | `tts_unload` | Evict Chatterbox weights and stop every resident llama-server backend it owns. |
 | `stop_speech` | Cut off current playback and rendering. |
 
@@ -148,7 +150,7 @@ speak("Hello there", backend="chatterbox", model="nano")
 speak("Guten Tag", backend="chatterbox", model="multilingual", voice="narrator", language="de")
 speak("Hello there", backend="lfm3", voice="male", language="en")
 speak("Hello there", model="lfm3-abliterated", voice="male", language="en")
-speak("Hello there", backend="qwen3-tts", model="qwen3-tts", language="en")
+speak("Hello there", backend="qwen3-tts", model="qwen3-tts", voice="Laurie", language="en")
 ```
 
 If `backend` is omitted, a backend-unique model key selects that backend
@@ -169,9 +171,9 @@ Core settings:
 |---|---|---|
 | `MCP_TTS_BACKEND` | `chatterbox` | Default backend. |
 | `MCP_TTS_MODEL` | `nano` | Default model within that backend. |
-| `MCP_TTS_VOICE` | empty | Default reference clip (Chatterbox) or fixed voice for LFM3/qwen3-tts. |
+| `MCP_TTS_VOICE` | empty | Default reference clip (Chatterbox/qwen3-tts) or fixed voice for LFM3. |
 | `MCP_TTS_OUTPUT_DIR` | `tts_output` | Rendered WAV files. |
-| `MCP_TTS_VOICES_DIR` | `voices` | Chatterbox reference clips. |
+| `MCP_TTS_VOICES_DIR` | `voices` | Reference clips (Chatterbox/qwen3-tts). |
 | `MCP_TTS_LOGS_DIR` | `logs` | Worker and server logs. |
 | `MCP_TTS_DEVICE` | `auto` | Chatterbox device: `auto`, `cpu`, `cuda`, `cuda:N`. |
 | `MCP_TTS_GPU_INDEX` | unset | Pin a CUDA ordinal for Chatterbox. |
@@ -203,10 +205,20 @@ qwen3-tts settings:
 | `MCP_TTS_QWEN3_TTS_MMPROJ` | empty | Absolute path to the Qwen3-TTS mmproj GGUF. |
 | `MCP_TTS_QWEN3_TTS_EXECUTABLE` | `llama-server` | llama.cpp server binary. |
 | `MCP_TTS_QWEN3_TTS_SERVER_PORT` | `9935` | Loopback port for the qwen3-tts server. |
-| `MCP_TTS_QWEN3_TTS_VOICE` | `female` | Built-in server voice name (server-dependent). |
+| `MCP_TTS_QWEN3_TTS_VOICE` | empty | Default reference clip name (Base cloning). |
 | `MCP_TTS_QWEN3_TTS_LANGUAGE` | `en` | Speech language code. |
 | `MCP_TTS_QWEN3_TTS_NGL` | `99` | Layers offloaded to GPU. |
 | `MCP_TTS_QWEN3_TTS_CTX` | `4096` | Server context size. |
+
+Whisper transcription (auto-creates missing `<clip-stem>.txt` sidecars for
+qwen3-tts reference clips):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MCP_TTS_WHISPER_PYTHON` | empty | Python interpreter with `openai-whisper` installed. |
+| `MCP_TTS_WHISPER_MODEL` | `turbo` | Whisper model name. |
+| `MCP_TTS_WHISPER_DEVICE` | empty | Whisper device (`cuda`, `cpu`, ...); empty lets Whisper choose. |
+| `MCP_TTS_WHISPER_LANGUAGE` | empty | Force a transcription language; empty auto-detects. |
 
 ## Architecture
 
