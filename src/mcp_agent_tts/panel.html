@@ -273,7 +273,7 @@ async function loadCatalog(backend) {
       : result.defaults.model;
     fillSelect(
       $("model"),
-      models.map((item) => ({ value: item.key, label: item.label + " · " + item.params })),
+      models.map((item) => ({ value: item.key, label: item.label + " - " + (item.parameters || item.params || "") })),
       model
     );
     const voice = result.voices.some((item) => item.name === $("voice").value)
@@ -290,11 +290,13 @@ async function loadCatalog(backend) {
     $("languages").replaceChildren(
       ...result.languages.map((item) => option(item.code, item.name))
     );
-    if (!result.languages.some((item) => item.code === $("language").value)) {
-      $("language").value = result.defaults.language || "";
-    }
+    const langValue = result.languages.some((item) => item.code === $("language").value)
+      ? $("language").value
+      : (result.defaults.language || "");
+    $("language").value = langValue;
     updateKnobState();
   } catch (error) {
+    catalogTried = false;  // allow retry on next poll/start
     say("catalog unavailable: " + error.message, true);
   } finally {
     catalogLoading = false;
