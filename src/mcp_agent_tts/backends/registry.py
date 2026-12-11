@@ -1,12 +1,13 @@
 """
-backend registry — what can be switched, and what each backend can do
+backend registry - what can be switched, and what each backend can do
 =====================================================================
 The corpus pipeline does not know how a model renders audio. It asks this
 module two questions: which backend handles a request, and what that backend's
 model/voice/language rules are.
 
-This is a static table rather than a plugin system. Two backends do not justify
-discovery, entry points or a lifecycle API; a dict and a lazy import are enough.
+This is a static table rather than a plugin system. A few backends do not
+justify discovery, entry points or a lifecycle API; a dict and a lazy import
+are enough.
 """
 
 from __future__ import annotations
@@ -16,9 +17,11 @@ from dataclasses import dataclass
 
 from mcp_agent_tts.backends.chatterbox import registry as chatterbox_registry
 from mcp_agent_tts.backends.lfm3 import registry as lfm3_registry
+from mcp_agent_tts.backends.qwen3_tts import registry as qwen3_tts_registry
 
 BACKEND_CHATTERBOX = "chatterbox"
 BACKEND_LFM3 = "lfm3"
+BACKEND_QWEN3_TTS = "qwen3-tts"
 
 _BACKEND_ALIASES = {
     "cb": BACKEND_CHATTERBOX,
@@ -30,6 +33,10 @@ _BACKEND_ALIASES = {
     "abl": BACKEND_LFM3,
     "abliterated": BACKEND_LFM3,
     "aa1o": BACKEND_LFM3,
+    "qwen": BACKEND_QWEN3_TTS,
+    "qwen-tts": BACKEND_QWEN3_TTS,
+    "qwen3tts": BACKEND_QWEN3_TTS,
+    "qwen3_tts": BACKEND_QWEN3_TTS,
 }
 
 
@@ -80,6 +87,21 @@ BACKEND_SPECS: dict[str, BackendSpec] = {
             "mmproj path (MCP_TTS_LFM3_MODEL and MCP_TTS_LFM3_ABLITERATED_MODEL)."
         ),
     ),
+    BACKEND_QWEN3_TTS: BackendSpec(
+        key=BACKEND_QWEN3_TTS,
+        label="Qwen3-TTS",
+        engine_module="mcp_agent_tts.backends.qwen3_tts.engine",
+        engine_attr="Qwen3TtsEngine",
+        default_model="qwen3-tts",
+        model_specs=qwen3_tts_registry.MODEL_SPECS,
+        stock_voice=True,
+        cloning=False,
+        note=(
+            "Qwen3-TTS GGUF+mmproj through a resident llama-server /tts endpoint. "
+            "Built-in server voices, 24 kHz WAV, no reference-audio cloning in this "
+            "backend. Configure MCP_TTS_QWEN3_TTS_MODEL and MCP_TTS_QWEN3_TTS_MMPROJ."
+        ),
+    ),
 }
 
 #: Union of every backend's language table, for status listing only. Per-call
@@ -87,6 +109,7 @@ BACKEND_SPECS: dict[str, BackendSpec] = {
 SUPPORTED_LANGUAGES: dict[str, str] = {
     **chatterbox_registry.SUPPORTED_LANGUAGES,
     **lfm3_registry.SPEECH_LANGUAGES,
+    **qwen3_tts_registry.SPEECH_LANGUAGES,
 }
 
 T3_MODELS = chatterbox_registry.T3_MODELS
@@ -110,7 +133,8 @@ def resolve_backend(
     Decide which backend owns a request.
 
     An explicit `backend` always wins. Otherwise a model key unique to a
-    backend selects it (`lfm3`), then the configured default applies.
+    backend selects it (e.g. `lfm3`, `qwen3-tts`), then the configured
+    default applies.
     """
     explicit = normalize_backend(backend)
     if explicit is not None:
@@ -143,7 +167,13 @@ def get_spec(model_key: str | None, backend: str | None = None):
         return chatterbox_registry.get_spec(key)
     if backend == BACKEND_LFM3:
         return lfm3_registry.get_spec(key)
-    for lookup in (chatterbox_registry.get_spec, lfm3_registry.get_spec):
+    if backend == BACKEND_QWEN3_TTS:
+        return qwen3_tts_registry.get_spec(key)
+    for lookup in (
+        chatterbox_registry.get_spec,
+        lfm3_registry.get_spec,
+        qwen3_tts_registry.get_spec,
+    ):
         found = lookup(key)
         if found is not None:
             return found
@@ -203,6 +233,7 @@ def load_backend(spec: BackendSpec):
 __all__ = [
     "BACKEND_CHATTERBOX",
     "BACKEND_LFM3",
+    "BACKEND_QWEN3_TTS",
     "BACKEND_SPECS",
     "SUPPORTED_LANGUAGES",
     "T3_MODELS",

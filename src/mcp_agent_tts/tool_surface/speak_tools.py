@@ -29,6 +29,10 @@ Backend selection:
     cloning. Passing model="lfm3" selects it even without backend=;
     model="lfm3-abliterated" selects the abliterated checkpoint on its own
     server.
+  * backend="qwen3-tts" runs Qwen3-TTS GGUF+mmproj through a resident
+    llama-server (same /tts pattern as LFM3). It uses built-in server voices
+    and does not support reference-audio cloning in this backend. Passing
+    model="qwen3-tts" selects it even without backend=.
   * If backend= is omitted, a backend-unique model= selects the backend;
     otherwise the configured default backend applies.
 """
@@ -168,9 +172,10 @@ def register(server, ctx) -> None:
         question), or the user is waiting on the content (speak in the built-in
         voice and offer the voice choice alongside the answer).
 
-        BACKEND: pass this only when the user named an engine, or to try the
-        other one on request. Omit it otherwise; the configured default is a
-        deliberate local choice. model="lfm3" also selects LFM3.
+        BACKEND: pass this only when the user named an engine, or to try another
+        one on request. Omit it otherwise; the configured default is a
+        deliberate local choice. model="lfm3" / "qwen3-tts" also select those
+        backends.
 
         MODEL: "nano" is the Chatterbox house default for English (110M, same
         built-in voice and inline tags as turbo, lighter and quicker). Do NOT
@@ -180,15 +185,15 @@ def register(server, ctx) -> None:
         asked you to try one ("use turbo", "try the multilingual one").
         Overriding without being asked is a bug, not an optimisation.
 
-        backend: "chatterbox" (default) or "lfm3". Both can also be reached
-                 through their aliases in tts_status.
+        backend: "chatterbox" (default), "lfm3", or "qwen3-tts". They can also
+                 be reached through their aliases in tts_status.
         model:   omit to use the backend's configured default. Chatterbox:
                  "nano" (110M, built-in voice, inline tags), "turbo" (350M,
                  same features, more VRAM), "multilingual" (500M, 23 languages,
                  needs a clip) or "original" (500M, English, needs a clip).
                  LFM3: "lfm3" (stock) or "lfm3-abliterated" (same GGUF with
-                 refusal directions ablated). Pass this only on request — see
-                 MODEL above.
+                 refusal directions ablated). qwen3-tts: "qwen3-tts".
+                 Pass this only on request - see MODEL above.
         voice:   Chatterbox: name of a reference clip in the voices directory
                  (its filename without extension). Cloning works on every
                  model; turbo/nano fall back to their built-in voice when no

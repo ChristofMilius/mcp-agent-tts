@@ -20,6 +20,8 @@ import json
 
 from mcp_agent_tts.backends.lfm3.engine import lfm3_variant
 from mcp_agent_tts.backends.lfm3.registry import MODEL_SPECS as LFM3_MODELS
+from mcp_agent_tts.backends.qwen3_tts.engine import qwen3_tts_variant
+from mcp_agent_tts.backends.qwen3_tts.registry import MODEL_SPECS as QWEN3_TTS_MODELS
 from mcp_agent_tts.errors import tool_error
 from mcp_agent_tts.registry import (
     SUPPORTED_LANGUAGES,
@@ -36,6 +38,15 @@ def _lfm3_models(cfg) -> dict[str, dict]:
     result: dict[str, dict] = {}
     for key in LFM3_MODELS:
         model, mmproj, port = lfm3_variant(cfg, key)
+        result[key] = {"configured": bool(model and mmproj), "port": port}
+    return result
+
+
+def _qwen3_tts_models(cfg) -> dict[str, dict]:
+    """Per-model qwen3-tts readiness (configured paths/port)."""
+    result: dict[str, dict] = {}
+    for key in QWEN3_TTS_MODELS:
+        model, mmproj, port = qwen3_tts_variant(cfg, key)
         result[key] = {"configured": bool(model and mmproj), "port": port}
     return result
 
@@ -82,6 +93,10 @@ def register(server, ctx) -> None:
                 "lfm3_models": _lfm3_models(cfg),
                 "lfm3_voice": cfg.lfm3_voice,
                 "lfm3_language": cfg.lfm3_language,
+                "qwen3_tts_configured": bool(cfg.qwen3_tts_model and cfg.qwen3_tts_mmproj),
+                "qwen3_tts_models": _qwen3_tts_models(cfg),
+                "qwen3_tts_voice": cfg.qwen3_tts_voice,
+                "qwen3_tts_language": cfg.qwen3_tts_language,
                 "worker_port": cfg.worker_port,
                 "multilingual_languages": SUPPORTED_LANGUAGES,
                 "multilingual_t3_models": sorted(T3_MODELS),

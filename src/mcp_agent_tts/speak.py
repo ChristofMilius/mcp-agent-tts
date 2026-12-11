@@ -68,9 +68,11 @@ from typing import NamedTuple, Protocol
 from mcp_agent_tts import __version__
 from mcp_agent_tts.audio import duration_s, write_wav
 from mcp_agent_tts.backends.lfm3 import registry as lfm3_registry
+from mcp_agent_tts.backends.qwen3_tts import registry as qwen3_tts_registry
 from mcp_agent_tts.backends.registry import (
     BACKEND_CHATTERBOX,
     BACKEND_LFM3,
+    BACKEND_QWEN3_TTS,
     BACKEND_SPECS,
     normalize_backend,
     resolve_backend,
@@ -662,6 +664,8 @@ class Speaker:
 
         if backend_key == BACKEND_LFM3:
             lang = _validate_language(language, lfm3_registry.SPEECH_LANGUAGES)
+        elif backend_key == BACKEND_QWEN3_TTS:
+            lang = _validate_language(language, qwen3_tts_registry.SPEECH_LANGUAGES)
         else:
             lang = _validate_language(language)
             if lang and spec.key != "multilingual":
@@ -709,6 +713,39 @@ class Speaker:
             if ignored:
                 logger.warning(
                     "[speak] %d Chatterbox-only knob(s) ignored for lfm3: %s",
+                    len(ignored),
+                    ", ".join(ignored),
+                )
+            knobs = {
+                "backend": backend_key,
+                "voice": chosen_voice,
+                "language": lang,
+            }
+        elif backend_key == BACKEND_QWEN3_TTS:
+            # qwen3-tts is served via llama-server like LFM3. Keep it conservative:
+            # built-in voices only (no reference-audio cloning) unless confirmed.
+            if reference_clip:
+                raise ToolFault(
+                    "voice_cloning_unsupported",
+                    "qwen3-tts has no reference-audio voice cloning in this backend. "
+                    "Use a configured built-in voice instead.",
+                    supported=list(qwen3_tts_registry.VOICES),
+                )
+            chosen_voice = qwen3_tts_registry.normalize_voice(
+                voice or cfg.qwen3_tts_voice
+            )
+            if chosen_voice not in qwen3_tts_registry.VOICES:
+                raise ToolFault(
+                    "unsupported_voice",
+                    f"qwen3-tts voices are {', '.join(qwen3_tts_registry.VOICES)}; "
+                    f"got {voice!r}.",
+                    supported=list(qwen3_tts_registry.VOICES),
+                )
+            clip = None
+            ignored = [name for name, value in style_knobs.items() if value is not None]
+            if ignored:
+                logger.warning(
+                    "[speak] %d Chatterbox-only knob(s) ignored for qwen3-tts: %s",
                     len(ignored),
                     ", ".join(ignored),
                 )

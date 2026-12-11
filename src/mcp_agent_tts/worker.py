@@ -99,8 +99,15 @@ from mcp_agent_tts.backends.lfm3.registry import (
 from mcp_agent_tts.backends.lfm3.registry import (
     VOICES as LFM3_VOICES,
 )
+from mcp_agent_tts.backends.qwen3_tts.registry import (
+    SPEECH_LANGUAGES as QWEN3_TTS_LANGUAGES,
+)
+from mcp_agent_tts.backends.qwen3_tts.registry import (
+    VOICES as QWEN3_TTS_VOICES,
+)
 from mcp_agent_tts.backends.registry import (
     BACKEND_LFM3,
+    BACKEND_QWEN3_TTS,
     BACKEND_SPECS,
     describe_backends,
     describe_models,
@@ -437,6 +444,18 @@ def _catalog(speaker, backend: str | None) -> dict[str, Any]:
         languages = _language_options(LFM3_LANGUAGES)
         default_voice = getattr(speaker.cfg, "lfm3_voice", "male")
         default_language = getattr(speaker.cfg, "lfm3_language", "en")
+    elif selected == BACKEND_QWEN3_TTS:
+        voices = [
+            {
+                "name": name,
+                "fixed": True,
+                "requires_reference_clip": False,
+            }
+            for name in QWEN3_TTS_VOICES
+        ]
+        languages = _language_options(QWEN3_TTS_LANGUAGES)
+        default_voice = getattr(speaker.cfg, "qwen3_tts_voice", "default")
+        default_language = getattr(speaker.cfg, "qwen3_tts_language", "en")
     else:
         voices = scan_voices(speaker.cfg.voices_dir)
         languages = _language_options(CHATTERBOX_LANGUAGES)

@@ -307,6 +307,30 @@ class Config:
             "MCP_TTS_LFM3_ABLITERATED_SERVER_PORT", self.lfm3_server_port + 1
         )
 
+        # -- Qwen3-TTS backend (GGUF+mmproj via resident llama-server) ---------
+        # No absolute path is compiled in. Model locations belong in .env.
+        self.qwen3_tts_model: str = os.getenv("MCP_TTS_QWEN3_TTS_MODEL", "").strip()
+        self.qwen3_tts_mmproj: str = os.getenv("MCP_TTS_QWEN3_TTS_MMPROJ", "").strip()
+        self.qwen3_tts_executable: str = (
+            os.getenv("MCP_TTS_QWEN3_TTS_EXECUTABLE", "llama-server").strip()
+            or "llama-server"
+        )
+        self.qwen3_tts_server_port: int = _env_int("MCP_TTS_QWEN3_TTS_SERVER_PORT", 9935)
+        self.qwen3_tts_voice: str = (
+            os.getenv("MCP_TTS_QWEN3_TTS_VOICE", "female").strip().lower() or "female"
+        )
+        self.qwen3_tts_language: str = (
+            os.getenv("MCP_TTS_QWEN3_TTS_LANGUAGE", "en").strip().lower() or "en"
+        )
+        self.qwen3_tts_ngl: int = _env_int("MCP_TTS_QWEN3_TTS_NGL", 99)
+        self.qwen3_tts_ctx: int = _env_int("MCP_TTS_QWEN3_TTS_CTX", 4096)
+        self.qwen3_tts_startup_timeout_s: int = _env_int(
+            "MCP_TTS_QWEN3_TTS_STARTUP_TIMEOUT", 90
+        )
+        self.qwen3_tts_request_timeout_s: int = _env_int(
+            "MCP_TTS_QWEN3_TTS_REQUEST_TIMEOUT", 120
+        )
+
     def __repr__(self) -> str:
         return (
             f"Config("
@@ -335,6 +359,9 @@ class Config:
             f"lfm3_port={self.lfm3_server_port!r}, "
             f"lfm3_abliterated_port={self.lfm3_abliterated_server_port!r}, "
             f"lfm3_voice={self.lfm3_voice!r}, "
+            f"qwen3_tts_configured={bool(self.qwen3_tts_model and self.qwen3_tts_mmproj)!r}, "
+            f"qwen3_tts_port={self.qwen3_tts_server_port!r}, "
+            f"qwen3_tts_voice={self.qwen3_tts_voice!r}, "
             f")"
         )
 

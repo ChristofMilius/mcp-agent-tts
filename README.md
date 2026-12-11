@@ -5,16 +5,20 @@ pipeline — queueing, sentence chunking, render-ahead buffering, WAV files,
 playback, replay, stop, history and the MCP tool surface — lives here once.
 Each synthesis engine is a backend module behind a small interface.
 
-Backends shipped in this first version:
+Backends shipped in this version:
 
-- **chatterbox** — Resemble AI's Chatterbox family: `nano`, `turbo`,
+- **chatterbox** - Resemble AI's Chatterbox family: `nano`, `turbo`,
   `multilingual`, `original`. Supports reference-clip voice cloning and inline
   paralinguistic tags where the selected model has them.
-- **lfm3** — Liquid AI's LFM3-Omni-2B GGUF through a resident `llama-server`
+- **lfm3** - Liquid AI's LFM3-Omni-2B GGUF through a resident `llama-server`
   `/tts` endpoint. Fixed `female` / `male` voices, 24 kHz WAV output, no
   reference-audio cloning. Two selectable GGUFs: the stock model (`lfm3`) and an
   abliterated checkpoint (`lfm3-abliterated`), each on its own resident server
   so switching between them is a request, not a reload.
+- **qwen3-tts** - Qwen3-TTS GGUF+mmproj through a resident `llama-server`
+  `/tts` endpoint (same integration pattern as LFM3). Built-in server voices,
+  24 kHz WAV output, no reference-audio cloning in this backend. Configure the
+  GGUF/mmproj paths via `.env`.
 
 For whom: anyone running local TTS models who wants one stable agent-facing
 tool surface instead of one MCP server per engine.
@@ -22,8 +26,10 @@ tool surface instead of one MCP server per engine.
 ## Status
 
 The generic harness is based on the validated `mcp-agent-chatterbox` pipeline.
-Chatterbox is now a backend; LFM3 is the second backend. Qwen3-TTS can be added
-later without touching the queue or playback code.
+Chatterbox, LFM3 and qwen3-tts are backends behind the same queue/playback/tool
+surface. qwen3-tts uses the llama.cpp GGUF+mmproj `/tts` route (like LFM3);
+its exact built-in voice names/language codes depend on the serving
+`llama-server` build.
 
 ## Install
 
@@ -84,6 +90,7 @@ tool connection. The worker is a separate long-lived process, so start
 | Other JSON harnesses | `examples/lmstudio.mcp.json` | The `mcpServers` shape is the common denominator for local stdio servers. |
 | Other YAML harnesses | `examples/generic.mcp.yaml` | Same command, YAML mapping. |
 | LFM3 settings | `examples/lfm3.env` | Copy to `<checkout>/.env`; keep machine-specific paths out of registry files. |
+| qwen3-tts settings | `examples/qwen3-tts.env` | Copy to `<checkout>/.env`; keep machine-specific paths out of registry files. |
 
 The two LM Studio rows are alternative presets for the same server name, not
 two servers to register together. If `<checkout>/.env` already holds the LFM3
@@ -99,9 +106,10 @@ Settings live in `<checkout>/.env`, which the server opens itself. LM Studio
 and some other harnesses have been observed not forwarding their `env` block
 reliably, so treat the `env` entries in these examples as optional overrides,
 not the only place to configure the tool. Copy `.env.example` to `.env` for
-Chatterbox defaults or `examples/lfm3.env` to `.env` for LFM3 defaults. The
-`backend`, `model`, `voice` and `language` arguments on each `speak()` call
-still override those defaults per utterance.
+Chatterbox defaults, `examples/lfm3.env` for LFM3 defaults, or
+`examples/qwen3-tts.env` for qwen3-tts defaults. The `backend`, `model`,
+`voice` and `language` arguments on each `speak()` call still override those
+defaults per utterance.
 
 ## Control panel
 
@@ -128,9 +136,9 @@ knobs they accept.
 | Tool | Purpose |
 |---|---|
 | `speak` | Queue text for rendering and playback. Accepts `backend=`, `model=`, `voice=`, `language=` and the Chatterbox style knobs. |
-| `tts_status` | Report configured backends, models, device/VRAM, worker state and LFM3 server state. Loads nothing. |
-| `list_voices` | List Chatterbox reference clips, or LFM3's fixed `female` / `male` voices. |
-| `tts_unload` | Evict Chatterbox weights and stop every resident LFM3 server it owns. |
+| `tts_status` | Report configured backends, models, device/VRAM, worker state and resident llama-server state. Loads nothing. |
+| `list_voices` | List Chatterbox reference clips, or fixed built-in voices for LFM3/qwen3-tts. |
+| `tts_unload` | Evict Chatterbox weights and stop every resident llama-server backend it owns. |
 | `stop_speech` | Cut off current playback and rendering. |
 
 Examples:
@@ -140,14 +148,15 @@ speak("Hello there", backend="chatterbox", model="nano")
 speak("Guten Tag", backend="chatterbox", model="multilingual", voice="narrator", language="de")
 speak("Hello there", backend="lfm3", voice="male", language="en")
 speak("Hello there", model="lfm3-abliterated", voice="male", language="en")
+speak("Hello there", backend="qwen3-tts", model="qwen3-tts", language="en")
 ```
 
-If `backend` is omitted, `model="lfm3"` or `model="lfm3-abliterated"` selects
-LFM3; otherwise the configured default backend (`chatterbox`) is used. The two
-LFM3 keys differ only in weights, so they take the same voices and languages.
-Each one is configured by its own `.env` path pair and listens on its own port;
-leaving the abliterated pair empty hides that key and reports why if it is asked
-for.
+If `backend` is omitted, a backend-unique model key selects that backend
+(`lfm3`, `lfm3-abliterated`, `qwen3-tts`); otherwise the configured default
+backend (`chatterbox`) is used. The two LFM3 keys differ only in weights, so
+they take the same voices and languages. Each configured llama-server model
+listens on its own port; leaving a model path pair empty hides that key and
+reports why if it is asked for.
 
 ## Configuration
 
@@ -160,7 +169,7 @@ Core settings:
 |---|---|---|
 | `MCP_TTS_BACKEND` | `chatterbox` | Default backend. |
 | `MCP_TTS_MODEL` | `nano` | Default model within that backend. |
-| `MCP_TTS_VOICE` | empty | Default reference clip (Chatterbox) or LFM3 voice. |
+| `MCP_TTS_VOICE` | empty | Default reference clip (Chatterbox) or fixed voice for LFM3/qwen3-tts. |
 | `MCP_TTS_OUTPUT_DIR` | `tts_output` | Rendered WAV files. |
 | `MCP_TTS_VOICES_DIR` | `voices` | Chatterbox reference clips. |
 | `MCP_TTS_LOGS_DIR` | `logs` | Worker and server logs. |
@@ -186,6 +195,19 @@ LFM3 settings:
 
 No absolute path is committed: put machine-specific paths in the ignored `.env`.
 
+qwen3-tts settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MCP_TTS_QWEN3_TTS_MODEL` | empty | Absolute path to the Qwen3-TTS GGUF backbone. |
+| `MCP_TTS_QWEN3_TTS_MMPROJ` | empty | Absolute path to the Qwen3-TTS mmproj GGUF. |
+| `MCP_TTS_QWEN3_TTS_EXECUTABLE` | `llama-server` | llama.cpp server binary. |
+| `MCP_TTS_QWEN3_TTS_SERVER_PORT` | `9935` | Loopback port for the qwen3-tts server. |
+| `MCP_TTS_QWEN3_TTS_VOICE` | `female` | Built-in server voice name (server-dependent). |
+| `MCP_TTS_QWEN3_TTS_LANGUAGE` | `en` | Speech language code. |
+| `MCP_TTS_QWEN3_TTS_NGL` | `99` | Layers offloaded to GPU. |
+| `MCP_TTS_QWEN3_TTS_CTX` | `4096` | Server context size. |
+
 ## Architecture
 
 ```text
@@ -198,6 +220,7 @@ src/mcp_agent_tts/
   backends/
     chatterbox/  engine, model registry, reference-clip voices
     lfm3/        resident llama-server /tts adapter, voices, languages
+    qwen3_tts/   resident llama-server /tts adapter for Qwen3-TTS GGUF+mmproj
 ```
 
 The pipeline depends only on a `synthesize()` call returning `wav`,
